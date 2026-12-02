@@ -232,6 +232,7 @@ message('*** to download and build it automatically')
 message('*** Or alternatively install your distribution\'s package')
 message('*** On Debian: sudo apt-get install libglib2.0-dev')
 message('*** On Redhat: dnf install glib2-devel')
+message('*** On SLES/openSUSE: sudo zypper install glib2-devel')
 if not require_glib_internal
   glib_dep = dependency(
     'glib-2.0',
@@ -970,6 +971,7 @@ if want_perl and not have_perl
   message('Building with Perl support ....... : NO!')
   message(' - Try: sudo apt-get install libperl-dev')
   message(' -  Or: dnf install perl-devel')
+  message(' -  Or: sudo zypper install perl')
 else
   message('Building with Perl support ....... : ' + have_perl.to_string('yes', 'no'))
 endif

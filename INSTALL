@@ -76,7 +76,7 @@ things that can go wrong:
    perl libraries installed somewhere, and you should remove those.
  - If meson complains that it doesn't find some perl stuff, you're
    probably missing libperl.so or libperl.a. In debian, you'll need to do
-   apt-get install libperl-dev
+   apt-get install libperl-dev, in openSUSE zypper install perl
 
 You can verify that the perl module is loaded and working with "/LOAD"
 command. It should print something like:
