@@ -64,6 +64,7 @@ void mainwindow_change_active(MAIN_WINDOW_REC *mainwin,
 			      WINDOW_REC *skip_window);
 
 int mainwindows_reserve_lines(int top, int bottom);
+int mainwindow_set_statusbar_columns(MAIN_WINDOW_REC *window, int left, int right);
 int mainwindow_set_statusbar_lines(MAIN_WINDOW_REC *window,
 				   int top, int bottom);
 void mainwindows_redraw_dirty(void);

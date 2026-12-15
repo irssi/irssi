@@ -148,7 +148,7 @@ static void statusbar_read(STATUSBAR_GROUP_REC *group, CONFIG_NODE *node)
 {
 	STATUSBAR_CONFIG_REC *bar;
         GSList *tmp;
-        const char *visible_str;
+        const char *visible_str, *placement_str;
 
 	g_return_if_fail(is_node_list(node));
 	g_return_if_fail(node->key != NULL);
@@ -178,9 +178,21 @@ static void statusbar_read(STATUSBAR_GROUP_REC *group, CONFIG_NODE *node)
 
 	if (g_ascii_strcasecmp(config_node_get_str(node, "type", ""), "window") == 0)
                 bar->type = STATUSBAR_TYPE_WINDOW;
-	if (g_ascii_strcasecmp(config_node_get_str(node, "placement", ""), "top") == 0)
+	placement_str = config_node_get_str(node, "placement", "");
+	if (g_ascii_strcasecmp(placement_str, "top") == 0)
                 bar->placement = STATUSBAR_TOP;
+	else if (g_ascii_strcasecmp(placement_str, "left") == 0)
+		bar->placement = STATUSBAR_LEFT;
+	else if (g_ascii_strcasecmp(placement_str, "right") == 0)
+		bar->placement = STATUSBAR_RIGHT;
 	bar->position = config_node_get_int(node, "position", 0);
+	bar->size = config_node_get_int(node, "size", STATUSBAR_SIDEBAR_DEFAULT_SIZE);
+	if (bar->size < 1)
+		bar->size = STATUSBAR_SIDEBAR_DEFAULT_SIZE;
+	if (STATUSBAR_PLACEMENT_IS_VERTICAL(bar->placement)) {
+		/* sidebars belong to a (split) window, never to the screen */
+		bar->type = STATUSBAR_TYPE_WINDOW;
+	}
 
 	node = iconfig_node_section(node, "items", -1);
 	if (node != NULL) {
@@ -289,7 +301,9 @@ static const char *sbar_get_type(STATUSBAR_CONFIG_REC *rec)
 static const char *sbar_get_placement(STATUSBAR_CONFIG_REC *rec)
 {
 	return rec->placement == STATUSBAR_TOP ? "top" :
-		rec->placement == STATUSBAR_BOTTOM ? "bottom" : "??";
+		rec->placement == STATUSBAR_BOTTOM ? "bottom" :
+		rec->placement == STATUSBAR_LEFT ? "left" :
+		rec->placement == STATUSBAR_RIGHT ? "right" : "??";
 }
 
 static const char *sbar_get_visibility(STATUSBAR_CONFIG_REC *rec)
@@ -421,7 +435,8 @@ static void cmd_statusbar_print_info(const char *name)
 }
 
 /* SYNTAX: STATUSBAR ADD|MODIFY [-disable | -nodisable] [-type window|root]
-           [-placement top|bottom] [-position #] [-visible always|active|inactive] <statusbar> */
+           [-placement top|bottom|left|right] [-size #] [-position #]
+           [-visible always|active|inactive] <statusbar> */
 static void cmd_statusbar_add_modify(const char *data, void *server, void *witem)
 {
 	GHashTable *optlist;
@@ -462,6 +477,10 @@ static void cmd_statusbar_add_modify(const char *data, void *server, void *witem
 			placement = "top";
 		else if (g_ascii_strcasecmp(data, "bottom") == 0)
 			placement = "bottom";
+		else if (g_ascii_strcasecmp(data, "left") == 0)
+			placement = "left";
+		else if (g_ascii_strcasecmp(data, "right") == 0)
+			placement = "right";
 		else {
 			printformat(NULL, NULL, MSGLEVEL_CLIENTERROR,
 			            TXT_STATUSBAR_UNKNOWN_PLACEMENT, data);
@@ -515,6 +534,9 @@ static void cmd_statusbar_add_modify(const char *data, void *server, void *witem
 	data = g_hash_table_lookup(optlist, "position");
 	if (data != NULL)
 		iconfig_node_set_int(node, "position", atoi(data));
+	data = g_hash_table_lookup(optlist, "size");
+	if (data != NULL)
+		iconfig_node_set_int(node, "size", atoi(data));
 	if (visible != NULL)
 		iconfig_node_set_str(node, "visible", visible);
 
@@ -804,9 +826,9 @@ void statusbar_config_init(void)
 	command_set_options("statusbar additem", "+before +after +priority +alignment");
 	command_set_options("statusbar modifyitem", "+before +after +priority +alignment");
 	command_set_options("statusbar add",
-	                    "disable nodisable +type +placement +position +visible");
+	                    "disable nodisable +type +placement +size +position +visible");
 	command_set_options("statusbar modify",
-	                    "disable nodisable +type +placement +position +visible");
+	                    "disable nodisable +type +placement +size +position +visible");
 }
 
 void statusbar_config_deinit(void)
