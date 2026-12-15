@@ -20,10 +20,15 @@
     -type:        Sets the type of statusbar, for each split window or only
                   once at the root (very top or bottom) of the screen.
     -placement:   Sets the placement of the statusbar, either at the top or
-                  the bottom of the screen or split window.
+                  the bottom of the screen or split window, or (for window
+                  statusbars) as a sidebar at the left or right edge of a
+                  split window.
+    -size:        Sets the width, in columns, of a left/right sidebar
+                  (default 20). The sidebar is made narrower or hidden if
+                  the window would otherwise become too narrow.
     -position:    Sets the position of the statusbar. Represented as a
                   number, with smaller numbers implying a position further
-                  to the top.
+                  to the top (or, for sidebars, further to the left).
     -visible:     Sets the visibility of the statusbar. If set to always,
                   it is visible on all split windows, otherwise if set to
                   inactive or active then it is only visible on inactive or
@@ -55,8 +60,16 @@
     /STATUSBAR RESET window
     /STATUSBAR MODIFY -disable topic
     /STATUSBAR MODIFY -nodisable topic
+    /STATUSBAR ADD -type window -placement right -size 24 side
+    /STATUSBAR ADDITEM time side
 
 %9Remarks:%9
+
+    Sidebars (-placement left or right) always belong to a split window
+    (-type window). Every item in a sidebar gets the full width of the bar
+    and one row per line of text, in the order the items were added; an
+    item written in a script can draw several rows by returning text with
+    newlines (see statusbar_item_register in the Perl documentation).
 
     Statusbar syntax was changed in Irssi 1.2. The old syntax is still
     accepted for backward compatibility, but no longer documented.

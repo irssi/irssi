@@ -240,6 +240,54 @@ static void statusbar_resize_items(STATUSBAR_REC *bar, int max_width)
 	(((_bar)->dirty_xpos != -1 && (_xpos) >= (_bar)->dirty_xpos) || \
 	 (_item)->xpos != (_xpos) || (_item)->current_size != (_item)->size)
 
+/* Sidebar (left/right bar) layout: every visible item gets the full width of
+   the bar and 'height' consecutive rows, in item order. */
+static void statusbar_calc_sidebar_positions(STATUSBAR_REC *bar)
+{
+	GSList *tmp;
+	int row, rows, changed;
+
+	rows = bar->parent_window != NULL ? bar->parent_window->height : 0;
+	row = 0;
+	changed = FALSE;
+
+	for (tmp = bar->items; tmp != NULL; tmp = tmp->next) {
+		SBAR_ITEM_REC *rec = tmp->data;
+		int height, size;
+
+		rec->height = 1;
+		rec->func(rec, TRUE);
+
+		height = 0;
+		if (rec->max_size > 0 && bar->size > 0) {
+			height = rec->height < 1 ? 1 : rec->height;
+			if (row + height > rows)
+				height = rows - row;
+			if (height < 0)
+				height = 0;
+		}
+		size = height > 0 ? bar->size : 0;
+
+		if (rec->ypos != row || rec->current_height != height ||
+		    rec->size != size) {
+			changed = TRUE;
+			rec->dirty = TRUE;
+		}
+		rec->xpos = 0;
+		rec->ypos = row;
+		rec->size = size;
+		rec->current_height = height;
+		row += height;
+	}
+
+	if (changed) {
+		/* items moved, the whole column is repainted */
+		irssi_set_dirty();
+		bar->dirty = TRUE;
+		bar->dirty_xpos = 0;
+	}
+}
+
 static void statusbar_calc_item_positions(STATUSBAR_REC *bar)
 {
 	WINDOW_REC *window;
@@ -255,6 +303,12 @@ static void statusbar_calc_item_positions(STATUSBAR_REC *bar)
 	window = bar->parent_window != NULL
 		? bar->parent_window->active
 		: NULL;
+
+	if (STATUSBAR_IS_VERTICAL(bar)) {
+		statusbar_calc_sidebar_positions(bar);
+		active_win = old_active_win;
+		return;
+	}
 
 	max_width = window != NULL ? window->width : term_width;
 	statusbar_resize_items(bar, max_width);
@@ -359,7 +413,7 @@ void statusbar_item_redraw(SBAR_ITEM_REC *item)
 	item->bar->dirty = TRUE;
 	irssi_set_dirty();
 
-	if (item->max_size != item->size) {
+	if (item->max_size != item->size || STATUSBAR_IS_VERTICAL(item->bar)) {
 		/* item wants a new size - we'll need to redraw
 		   the statusbar to see if this is allowed */
 		statusbar_redraw(item->bar, item->config->right_alignment);
@@ -402,6 +456,38 @@ static void statusbars_recalc_ypos(STATUSBAR_REC *bar)
 		return;
 	}
 
+	if (STATUSBAR_IS_VERTICAL(bar)) {
+		/* sidebars: bars of the same side are placed next to each
+		   other, ordered by position, and span the window's height */
+		MAIN_WINDOW_REC *win = bar->parent_window;
+		GSList *rest;
+		int xpos, total = 0;
+
+		for (rest = bar_group; rest != NULL; rest = rest->next)
+			total += ((STATUSBAR_REC *) rest->data)->columns;
+
+		xpos = bar->config->placement == STATUSBAR_LEFT ?
+			win->first_column : win->last_column + 1 - total;
+
+		while (bar_group != NULL) {
+			int bar_xpos;
+
+			bar = bar_group->data;
+
+			/* the free gap column (if any) comes before the bar */
+			bar_xpos = xpos + (bar->columns - bar->size);
+			if (bar->real_xpos != bar_xpos || bar->real_ypos != win->first_line) {
+				bar->real_xpos = bar_xpos;
+				bar->real_ypos = win->first_line;
+				statusbar_redraw(bar, TRUE);
+			}
+
+			xpos += bar->columns;
+			bar_group = g_slist_remove(bar_group, bar_group->data);
+		}
+		return;
+	}
+
         /* get the Y-position for the first statusbar */
 	if (bar->config->type == STATUSBAR_TYPE_ROOT) {
 		ypos = bar->config->placement == STATUSBAR_TOP ? 0 :
@@ -424,6 +510,60 @@ static void statusbars_recalc_ypos(STATUSBAR_REC *bar)
 
                 ypos++;
                 bar_group = g_slist_remove(bar_group, bar_group->data);
+	}
+}
+
+/* Make the sidebar as wide as configured, but never so wide that the text
+   area of the window gets narrower than NEW_WINDOW_WIDTH. */
+static void sidebar_update_size(STATUSBAR_REC *bar)
+{
+	MAIN_WINDOW_REC *win = bar->parent_window;
+	int size, columns, gap, delta;
+
+	if (win == NULL)
+		return;
+
+	/* The terminal layer clears one column past the text area of a window
+	   that doesn't reach the edge of the screen (the gap between split
+	   windows), so a right sidebar keeps one column free in front of it. */
+	gap = bar->config->placement == STATUSBAR_RIGHT ? 1 : 0;
+
+	size = win->width - (win->statusbar_columns - bar->columns) - gap - NEW_WINDOW_WIDTH;
+	if (size > bar->config->size)
+		size = bar->config->size;
+	if (size < 4)
+		size = 0; /* no room, hide the sidebar */
+	columns = size > 0 ? size + gap : 0;
+
+	delta = columns - bar->columns;
+	if (delta == 0 && size == bar->size)
+		return;
+
+	bar->size = size;
+	bar->columns = columns;
+	mainwindow_set_statusbar_columns(win,
+					 bar->config->placement == STATUSBAR_LEFT ? delta : 0,
+					 bar->config->placement == STATUSBAR_RIGHT ? delta : 0);
+}
+
+/* Not enough room on screen for the windows' text areas and their sidebars:
+   release the sidebar columns. They come back (if there's room) the next
+   time the window is resized, see sidebar_update_size(). */
+static void sig_mainwindow_sidebars_hide(MAIN_WINDOW_REC *window)
+{
+	GSList *tmp;
+
+	for (tmp = window->statusbars; tmp != NULL; tmp = tmp->next) {
+		STATUSBAR_REC *bar = tmp->data;
+
+		if (STATUSBAR_IS_VERTICAL(bar) && bar->columns > 0) {
+			mainwindow_set_statusbar_columns(window,
+				bar->config->placement == STATUSBAR_LEFT ? -bar->columns : 0,
+				bar->config->placement == STATUSBAR_RIGHT ? -bar->columns : 0);
+			bar->size = 0;
+			bar->columns = 0;
+			statusbar_redraw(bar, TRUE);
+		}
 	}
 }
 
@@ -459,8 +599,18 @@ static void mainwindow_recalc_ypos(MAIN_WINDOW_REC *window, int placement)
 static void sig_mainwindow_resized(MAIN_WINDOW_REC *window)
 {
 	GSList *tmp;
+
+	for (tmp = window->statusbars; tmp != NULL; tmp = tmp->next) {
+		STATUSBAR_REC *bar = tmp->data;
+
+		if (STATUSBAR_IS_VERTICAL(bar))
+			sidebar_update_size(bar);
+	}
+
 	mainwindow_recalc_ypos(window, STATUSBAR_TOP);
 	mainwindow_recalc_ypos(window, STATUSBAR_BOTTOM);
+	mainwindow_recalc_ypos(window, STATUSBAR_LEFT);
+	mainwindow_recalc_ypos(window, STATUSBAR_RIGHT);
 	for (tmp = window->statusbars; tmp != NULL; tmp = tmp->next) {
 		STATUSBAR_REC *bar = tmp->data;
 		statusbar_redraw(bar, TRUE);
@@ -509,6 +659,8 @@ STATUSBAR_REC *statusbar_create(STATUSBAR_GROUP_REC *group,
 		mainwindow_set_statusbar_lines(parent_window,
 					       config->placement == STATUSBAR_TOP,
 					       config->placement == STATUSBAR_BOTTOM);
+		if (STATUSBAR_PLACEMENT_IS_VERTICAL(config->placement))
+			sidebar_update_size(bar);
 		theme = parent_window != NULL && parent_window->active != NULL &&
 			parent_window->active->theme != NULL ?
 			parent_window->active->theme : current_theme;
@@ -586,9 +738,16 @@ void statusbar_destroy(STATUSBAR_REC *bar)
 		/* top/bottom of the screen */
 		mainwindows_reserve_lines(top ? -1 : 0, !top ? -1 : 0);
 	} else if (bar->parent_window != NULL) {
-		/* top/bottom of the window */
-		mainwindow_set_statusbar_lines(bar->parent_window,
-					       top ? -1 : 0, !top ? -1 : 0);
+		if (STATUSBAR_IS_VERTICAL(bar)) {
+			/* left/right of the window: give the columns back */
+			mainwindow_set_statusbar_columns(bar->parent_window,
+				bar->config->placement == STATUSBAR_LEFT ? -bar->columns : 0,
+				bar->config->placement == STATUSBAR_RIGHT ? -bar->columns : 0);
+		} else {
+			/* top/bottom of the window */
+			mainwindow_set_statusbar_lines(bar->parent_window,
+						       top ? -1 : 0, !top ? -1 : 0);
+		}
 	}
 
 	g_free(bar);
@@ -675,6 +834,53 @@ static GString *finalize_string(const char *str, const char *color)
 	return out;
 }
 
+/* Draw/measure an item of a sidebar. The text may contain several lines,
+   every line is a row of the sidebar. */
+static void statusbar_item_sidebar_handler(SBAR_ITEM_REC *item, int get_size_only,
+					   const char *str)
+{
+	char **lines;
+	int n, i, width;
+
+	lines = g_strsplit(str, "\n", -1);
+	n = g_strv_length(lines);
+	if (n > 1 && *lines[n - 1] == '\0')
+		n--; /* ignore the trailing newline */
+
+	if (get_size_only) {
+		width = 0;
+		for (i = 0; i < n; i++) {
+			int len = format_get_length(lines[i]);
+			if (len > width)
+				width = len;
+		}
+		item->min_size = item->max_size = width;
+		item->height = n;
+	} else {
+		for (i = 0; i < n && i < item->current_height; i++) {
+			GString *out;
+			char *line = g_strdup(lines[i]);
+			int len = format_get_length(line);
+
+			if (len > item->size) {
+				/* too long for the sidebar, cut it */
+				line[format_real_length(line, item->size)] = '\0';
+				len = format_get_length(line);
+			}
+
+			out = finalize_string(line, item->bar->color);
+			for (; len < item->size; len++)
+				g_string_append_c(out, ' ');
+
+			gui_printtext(ITEM_REAL_XPOS(item), ITEM_REAL_YPOS(item) + i, out->str);
+			g_string_free(out, TRUE);
+			g_free(line);
+		}
+	}
+
+	g_strfreev(lines);
+}
+
 void statusbar_item_default_handler(SBAR_ITEM_REC *item, int get_size_only,
 				    const char *str, const char *data,
 				    int escape_vars)
@@ -717,6 +923,12 @@ void statusbar_item_default_handler(SBAR_ITEM_REC *item, int get_size_only,
 	/* remove color codes (not %formats) */
 	tmpstr = strip_codes(tmpstr2);
         g_free(tmpstr2);
+
+	if (STATUSBAR_IS_VERTICAL(item->bar)) {
+		statusbar_item_sidebar_handler(item, get_size_only, tmpstr);
+		g_free(tmpstr);
+		return;
+	}
 
 	if (get_size_only) {
 		item->min_size = item->max_size = format_get_length(tmpstr);
@@ -1001,7 +1213,19 @@ static void statusbar_redraw_needed_items(STATUSBAR_REC *bar)
 	if (bar->parent_window != NULL)
 		active_win = bar->parent_window->active;
 
-	if (bar->dirty_xpos >= 0) {
+	if (bar->dirty_xpos >= 0 && STATUSBAR_IS_VERTICAL(bar)) {
+		/* sidebar: blank the whole column, items repaint themselves */
+		if (bar->parent_window != NULL && bar->size > 0) {
+			char *blank = g_strnfill(bar->size, ' ');
+			char *row = g_strconcat(bar->color, blank, NULL);
+			int y;
+
+			for (y = 0; y < bar->parent_window->height; y++)
+				gui_printtext(bar->real_xpos, bar->real_ypos + y, row);
+			g_free(row);
+			g_free(blank);
+		}
+	} else if (bar->dirty_xpos >= 0) {
 		MAIN_WINDOW_BORDER_REC *orig_border;
 		orig_border = set_border_info(bar);
 		str = g_strconcat(bar->color, "%>", NULL);
@@ -1156,6 +1380,7 @@ void statusbar_init(void)
         signal_add("terminal resized", (SIGNAL_FUNC) sig_terminal_resized);
 	signal_add("mainwindow resized", (SIGNAL_FUNC) sig_mainwindow_resized);
 	signal_add("mainwindow moved", (SIGNAL_FUNC) sig_mainwindow_resized);
+	signal_add("mainwindow sidebars hide", (SIGNAL_FUNC) sig_mainwindow_sidebars_hide);
 	signal_add("gui window created", (SIGNAL_FUNC) sig_gui_window_created);
 	signal_add("window changed", (SIGNAL_FUNC) sig_window_changed);
 	signal_add("mainwindow destroyed", (SIGNAL_FUNC) sig_mainwindow_destroyed);
@@ -1187,6 +1412,7 @@ void statusbar_deinit(void)
         signal_remove("terminal resized", (SIGNAL_FUNC) sig_terminal_resized);
 	signal_remove("mainwindow resized", (SIGNAL_FUNC) sig_mainwindow_resized);
 	signal_remove("mainwindow moved", (SIGNAL_FUNC) sig_mainwindow_resized);
+	signal_remove("mainwindow sidebars hide", (SIGNAL_FUNC) sig_mainwindow_sidebars_hide);
 	signal_remove("gui window created", (SIGNAL_FUNC) sig_gui_window_created);
 	signal_remove("window changed", (SIGNAL_FUNC) sig_window_changed);
 	signal_remove("mainwindow destroyed", (SIGNAL_FUNC) sig_mainwindow_destroyed);

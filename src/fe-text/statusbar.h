@@ -17,6 +17,15 @@ typedef struct SBAR_ITEM_REC SBAR_ITEM_REC;
 /* placement */
 #define STATUSBAR_TOP		1
 #define STATUSBAR_BOTTOM	2
+#define STATUSBAR_LEFT		3 /* sidebar, window bars only */
+#define STATUSBAR_RIGHT		4 /* sidebar, window bars only */
+
+#define STATUSBAR_PLACEMENT_IS_VERTICAL(placement) \
+	((placement) == STATUSBAR_LEFT || (placement) == STATUSBAR_RIGHT)
+#define STATUSBAR_IS_VERTICAL(bar) \
+	STATUSBAR_PLACEMENT_IS_VERTICAL((bar)->config->placement)
+
+#define STATUSBAR_SIDEBAR_DEFAULT_SIZE 20
 
 /* visible */
 #define STATUSBAR_VISIBLE_ALWAYS        1
@@ -25,6 +34,17 @@ typedef struct SBAR_ITEM_REC SBAR_ITEM_REC;
 
 #define ITEM_WINDOW_REAL_XPOS(item) ( ( (item)->bar->parent_window != NULL ? \
 					(item)->bar->parent_window->first_column + (item)->bar->parent_window->statusbar_columns_left : 0 ) + (item)->xpos )
+
+/* Real screen position of what an item draws at its first row/column.
+   Sidebars (left/right) are columns: item->ypos is the item's first row
+   inside the bar, and the bar has its own absolute x. */
+#define ITEM_REAL_XPOS(item) \
+	(STATUSBAR_IS_VERTICAL((item)->bar) ? (item)->bar->real_xpos : \
+	 ITEM_WINDOW_REAL_XPOS(item))
+
+#define ITEM_REAL_YPOS(item) \
+	(STATUSBAR_IS_VERTICAL((item)->bar) ? \
+	 (item)->bar->real_ypos + (item)->ypos : (item)->bar->real_ypos)
 
 #define BAR_WINDOW_REAL_DIRTY_XPOS(bar) ( ( (bar)->parent_window != NULL ? \
 					    (bar)->parent_window->first_column + (bar)->parent_window->statusbar_columns_left : 0 ) + (bar)->dirty_xpos )
@@ -39,7 +59,8 @@ typedef struct {
 	char *name;
 
 	int type; /* root/window */
-	int placement; /* top/bottom */
+	int placement; /* top/bottom/left/right */
+	int size; /* columns, only for left/right (sidebar) bars */
 	int position; /* the higher the number, the lower it is in screen */
 	int visible; /* active/inactive/always */
 
@@ -55,6 +76,9 @@ typedef struct {
 
 	char *color; /* background color */
 	int real_ypos; /* real Y-position in screen at the moment */
+	int real_xpos; /* sidebars: real X-position of the bar's first column */
+	int size; /* sidebars: columns drawn on (<= config->size) */
+	int columns; /* sidebars: columns reserved from the window (size, +1 gap for right bars) */
 
 	unsigned int dirty:1;
         int dirty_xpos; /* -1 = only redraw some items, >= 0 = redraw all items after from xpos */
@@ -78,6 +102,10 @@ struct SBAR_ITEM_REC {
 
 	/* what item gets */
 	int xpos, size;
+
+	/* sidebars: item wants/gets 'height' rows starting at row 'ypos' */
+	int height, ypos;
+	int current_height;
 
         int current_size; /* item size currently in screen */
 	unsigned int dirty:1;

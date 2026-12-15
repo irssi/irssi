@@ -721,7 +721,7 @@ static void mainwindows_resize_smaller(int ydiff)
 
 static void mainwindows_rresize_line(int xdiff, MAIN_WINDOW_REC *win)
 {
-	int windows, i, extra_width, next_column, shrunk;
+	int windows, i, extra_width, avail_width, next_column, shrunk, idle;
 	int *widths;
 	GSList *line, *tmp;
 
@@ -729,18 +729,47 @@ static void mainwindows_rresize_line(int xdiff, MAIN_WINDOW_REC *win)
 	windows = g_slist_length(line);
 	widths = g_new0(int, windows);
 
-	extra_width = screen_width - windows + 1;
+recompute:
+	/* Sidebars take a fixed number of columns, so only the rest of the
+	   screen is shared between the windows' text areas. */
+	avail_width = screen_width - windows + 1;
+	for (tmp = line; tmp != NULL; tmp = tmp->next)
+		avail_width -= ((MAIN_WINDOW_REC *) tmp->data)->statusbar_columns;
+
+	extra_width = avail_width;
 	for (tmp = line, i = 0; tmp != NULL; tmp = tmp->next, i++) {
 		MAIN_WINDOW_REC *rec = tmp->data;
-		widths[i] = (MAIN_WINDOW_TEXT_WIDTH(rec) * (screen_width - windows + 1)) / (screen_width - xdiff - windows + 1);
-		extra_width -= widths[i] + rec->statusbar_columns;
+		int old_avail = avail_width - xdiff;
+
+		widths[i] = old_avail > 0 ? (MAIN_WINDOW_TEXT_WIDTH(rec) * avail_width) / old_avail :
+					    MAIN_WINDOW_TEXT_WIDTH(rec);
+		extra_width -= widths[i];
 	}
 	shrunk = FALSE;
+	idle = 0;
 	for (i = windows; extra_width < 0; i = i > 1 ? i - 1 : windows) {
 		if (widths[i-1] > NEW_WINDOW_WIDTH || (i == 1 && !shrunk)) {
 			widths[i-1]--;
 			extra_width++;
 			shrunk = i == 1;
+			idle = 0;
+		} else if (++idle > windows) {
+			/* Nothing can shrink any more. Sidebars have to make
+			   room: ask for them to be hidden, window by window. */
+			int freed = 0;
+
+			for (tmp = line; tmp != NULL; tmp = tmp->next) {
+				MAIN_WINDOW_REC *rec = tmp->data;
+				int old_columns = rec->statusbar_columns;
+
+				if (old_columns > 0) {
+					signal_emit("mainwindow sidebars hide", 1, rec);
+					freed += old_columns - rec->statusbar_columns;
+				}
+			}
+			if (freed == 0)
+				break; /* no room and nothing to give up */
+			goto recompute; /* the windows get more room, start over */
 		}
 	}
 
@@ -882,6 +911,21 @@ int mainwindows_reserve_lines(int top, int bottom)
 	}
 
 	return ret;
+}
+
+/* Reserve (or with negative values release) columns for left/right sidebars. */
+int mainwindow_set_statusbar_columns(MAIN_WINDOW_REC *window, int left, int right)
+{
+	if (left == 0 && right == 0)
+		return 0;
+
+	window->statusbar_columns_left += left;
+	window->statusbar_columns_right += right;
+	window->statusbar_columns = window->statusbar_columns_left +
+				    window->statusbar_columns_right;
+	window->size_dirty = TRUE;
+	irssi_set_dirty();
+	return 1;
 }
 
 int mainwindow_set_statusbar_lines(MAIN_WINDOW_REC *window,
