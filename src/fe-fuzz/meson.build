@@ -2,6 +2,7 @@
 
 subdir('irc')
 subdir('fe-common')
+subdir('lib-config')
 
 executable(
   'irssi-fuzz',
