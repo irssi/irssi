@@ -5,5 +5,5 @@ int fhandle; /* file handle */
 int queue; /* queue number */
 
 /* counter buffer */
-char count_buf[4];
+char count_buf[8];
 int count_pos;
