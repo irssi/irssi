@@ -94,56 +94,80 @@ static char *dcc_get_rename_file(const char *fname)
 
 static void sig_dccget_send(GET_DCC_REC *dcc);
 
+
 void dcc_get_send_received(GET_DCC_REC *dcc)
 {
-	guint32 recd;
+	int ack_size;
+	guint64 recd64;
+	guint32 recd32;
 
-	recd = (guint32) htonl(dcc->transfd & 0xffffffff);
-	memcpy(dcc->count_buf, &recd, 4);
+	/* Use 64-bit ACKs for files larger than 4 GiB (mIRC extension) */
+	if (dcc->size > 0xffffffffULL) {
+		ack_size = 8;
+		recd64 = htobe64(dcc->transfd);   /* or htonll if available */
+		memcpy(dcc->count_buf, &recd64, 8);
+	} else {
+		ack_size = 4;
+		recd32 = (guint32) htonl(dcc->transfd & 0xffffffff);
+		memcpy(dcc->count_buf, &recd32, 4);
+	}
 
 	dcc->count_pos =
-		net_transmit(dcc->handle, dcc->count_buf+dcc->count_pos,
-			     4-dcc->count_pos);
-	if (dcc->count_pos == 4) dcc->count_pos = 0;
+		net_transmit(dcc->handle, dcc->count_buf + dcc->count_pos,
+			     ack_size - dcc->count_pos);
+	if (dcc->count_pos == ack_size)
+		dcc->count_pos = 0;
 
-	/* count_pos might be -1 here. if this happens, the
-	   count_buf should be re-sent.. also, if it's 1, 2 or 3, the
-	   last 1-3 bytes should be sent later. these happen probably
-	   never, but I just want to do it right.. :) */
 	if (dcc->tagwrite == -1) {
 		dcc->tagwrite =
-		    i_input_add(dcc->handle, I_INPUT_WRITE, (GInputFunction) sig_dccget_send, dcc);
+			i_input_add(dcc->handle, I_INPUT_WRITE,
+				    (GInputFunction) sig_dccget_send, dcc);
 	}
 }
+
+
 
 /* input function: DCC GET is free to send data */
 static void sig_dccget_send(GET_DCC_REC *dcc)
 {
-	guint32 recd;
+	int ack_size;
 	int ret;
+	guint32 recd32;
+	guint64 recd64;
+
+	/* Determine ACK size the same way as in dcc_get_send_received */
+	ack_size = (dcc->size > 0xffffffffULL) ? 8 : 4;
 
 	if (dcc->count_pos != 0) {
-		ret = net_transmit(dcc->handle, dcc->count_buf+dcc->count_pos,
-				   4-dcc->count_pos);
+		ret = net_transmit(dcc->handle, dcc->count_buf + dcc->count_pos,
+				   ack_size - dcc->count_pos);
 
 		if (dcc->count_pos <= 0)
 			dcc->count_pos = ret;
 		else if (ret > 0)
 			dcc->count_pos += ret;
 
-		if (dcc->count_pos == 4) dcc->count_pos = 0;
-
+		if (dcc->count_pos == ack_size)
+			dcc->count_pos = 0;
 	}
 
 	if (dcc->count_pos == 0) {
 		g_source_remove(dcc->tagwrite);
-                dcc->tagwrite = -1;
+		dcc->tagwrite = -1;
 	}
 
-	memcpy(&recd, dcc->count_buf, 4);
-	if (recd != (guint32) htonl(dcc->transfd & 0xffffffff))
-                dcc_get_send_received(dcc);
+	/* Check whether the ACK we wanted to send is still current */
+	if (ack_size == 8) {
+		memcpy(&recd64, dcc->count_buf, 8);
+		if (recd64 != htobe64(dcc->transfd))   /* or GUINT64_TO_BE */
+			dcc_get_send_received(dcc);
+	} else {
+		memcpy(&recd32, dcc->count_buf, 4);
+		if (recd32 != (guint32) htonl(dcc->transfd & 0xffffffff))
+			dcc_get_send_received(dcc);
+	}
 }
+
 
 #define DCC_GET_RECV_BUFFER_SIZE 32768
 
