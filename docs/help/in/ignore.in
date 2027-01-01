@@ -7,7 +7,9 @@
 
     -regexp:      Indicates that the pattern is a regular expression.
     -full:        Indicates that the pattern must match a full word.
-    -pattern:     The text pattern to ignore.
+    -pattern:     The text to ignore. By default, this is a case-insensitive
+                  literal substring match, not a wildcard match. Use -full
+                  for whole words or -regexp for regular expressions.
     -except:      Negates the ignore.
     -replies:     Also ignore nicknames who are talking to anyone who matches
                   the ignore.
@@ -22,7 +24,7 @@
 
 %9Description:%9
 
-    Ignores nicknames or text that matches a pattern.
+    Ignores nicknames matching a mask or messages containing matching text.
 
     The special level 'NO_ACT' can be used to ignore activity in the statusbar
     without actually ignoring the message; this behavior is somewhat special
